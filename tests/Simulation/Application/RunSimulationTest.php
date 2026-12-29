@@ -9,6 +9,7 @@ use App\Simulation\Application\SimulationQuery;
 use App\Simulation\Domain\SimulationProfile;
 use App\Simulation\Domain\SimulationRequest;
 use Doctrine\DBAL\Connection;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 
 final class RunSimulationTest extends KernelTestCase
@@ -54,6 +55,16 @@ SQL, ['code' => $code]));
         self::assertSame(2_000, $view->plays);
         self::assertCount(20, $view->choiceStats);
         self::assertSame($view->plays - $view->uniquePaths, $view->duplicatePlays);
+    }
+
+    public function testConsoleOptionsDoNotClashWithSymfonyGlobalOptions(): void
+    {
+        $command = (new Application(self::$kernel))->find('app:simulation:run');
+
+        // Symfony performs this merge before every execution and throws on duplicate names.
+        $command->mergeApplicationDefinition();
+
+        self::assertTrue($command->getDefinition()->hasOption('model'));
     }
 
     public function testPersistedSimulationSummaryIsImmutable(): void

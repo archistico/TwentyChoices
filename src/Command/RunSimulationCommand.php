@@ -26,7 +26,7 @@ final class RunSimulationCommand extends Command
     {
         $this
             ->addOption('plays', null, InputOption::VALUE_REQUIRED, 'Numero di giocate simulate (max 1.000.000)', '100000')
-            ->addOption('profile', null, InputOption::VALUE_REQUIRED, 'UNIFORM, FIXED_A_BIAS o ALTERNATING_BIAS', 'UNIFORM')
+            ->addOption('model', null, InputOption::VALUE_REQUIRED, 'UNIFORM, FIXED_A_BIAS o ALTERNATING_BIAS', 'UNIFORM')
             ->addOption('bias', null, InputOption::VALUE_REQUIRED, 'Probabilità percentuale base di A (50-95)', '70')
             ->addOption('seed', null, InputOption::VALUE_REQUIRED, 'Seed riproducibile 0..2147483647', '20260718');
     }
@@ -43,7 +43,7 @@ final class RunSimulationCommand extends Command
                 throw new \InvalidArgumentException('Parametri numerici non validi.');
             }
 
-            $profile = SimulationProfile::from(strtoupper((string) $input->getOption('profile')));
+            $profile = SimulationProfile::from(strtoupper((string) $input->getOption('model')));
             $code = $this->runner->run(new SimulationRequest($plays, $profile, (int) round($bias * 100), $seed));
             $io->success(sprintf('Simulazione %s completata e salvata.', $code));
 

@@ -1,0 +1,3 @@
+# release-manifest.json contiene gli hash dei file con fine riga LF.
+* text=auto eol=lf
+*.png binary

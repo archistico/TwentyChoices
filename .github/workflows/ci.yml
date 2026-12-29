@@ -16,6 +16,7 @@ jobs:
           coverage: none
       - run: php tools/package-audit.php
       - run: composer install --no-interaction --prefer-dist
+      - run: composer audit --locked --no-interaction
       - run: composer check-platform-reqs
       - run: php tools/bootstrap-preflight.php
       - run: php tools/runtime-baseline-check.php

@@ -218,7 +218,7 @@ Lo sviluppo di nuove funzionalità è temporaneamente sospeso per verificare l'i
 - [x] Richieste stale aperte prima della vittoria e inviate dopo il settlement.
 - [x] Un solo vincitore, payout e nuovo round; loser concorrente gestito sullo stato ormai chiuso.
 - [x] Retry dell’intera transazione `SubmitChoice` solo per errori DBAL retryable.
-- [ ] **Gate:** validazione esplicita con `verify-m1.9.8.ps1/.sh`; unicità del vincitore garantita dal database.
+- [x] **Gate:** validazione esplicita con `verify-m1.9.8.ps1/.sh`; unicità del vincitore garantita dal database.
 
 ### M1.9.9 — Reset & Restart Credit Verification
 

@@ -154,7 +154,7 @@ Per volumi maggiori è disponibile la CLI:
 ```bash
 php bin/console app:simulation:run \
   --plays=1000000 \
-  --profile=UNIFORM \
+  --model=UNIFORM \
   --seed=20260718
 ```
 

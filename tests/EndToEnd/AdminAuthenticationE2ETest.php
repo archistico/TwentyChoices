@@ -80,6 +80,55 @@ final class AdminAuthenticationE2ETest extends TransactionalWebTestCase
         self::assertTrue($client->getResponse()->isRedirect('/admin/login'));
     }
 
+    public function testEncodedRoutesEnforceRolesForAuthenticatedAuditor(): void
+    {
+        $client = $this->createTransactionalClient();
+        $username = 'encoded_'.substr(hash('sha256', __METHOD__), 0, 10);
+        $this->ensureUser($username, AdminRole::AUDITOR);
+        $this->login($client, $username);
+
+        $client->request('GET', '/%61dmin/diagnostica');
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('no-store', (string) $client->getResponse()->headers->get('Cache-Control'));
+
+        foreach (['/%61dmin/round', '/%61dmin/utenti', '/%61dmin%2futenti/nuovo'] as $path) {
+            $client->request('GET', $path);
+            self::assertSame(403, $client->getResponse()->getStatusCode(), $path);
+        }
+    }
+
+    public function testEncodedWriteCannotUseValidCsrfTokenAfterRoleRevocation(): void
+    {
+        $client = $this->createTransactionalClient();
+        $username = 'revoked_'.substr(hash('sha256', __METHOD__), 0, 10);
+        $this->ensureUser($username, AdminRole::SUPER_ADMIN);
+        $this->ensureUser('keeper_'.substr(hash('sha256', __METHOD__), 0, 10), AdminRole::SUPER_ADMIN);
+        $this->login($client, $username);
+
+        $crawler = $client->request('GET', '/admin/utenti/nuovo');
+        $form = $crawler->selectButton('Crea account')->form([
+            'username' => 'unauthorized_admin',
+            'password' => 'TwentyChoices2026!',
+            'role' => 'SUPER_ADMIN',
+        ]);
+        $users = self::getContainer()->get(AdminUserRepository::class);
+        $row = $users->findByUsername($username);
+        self::assertIsArray($row);
+        $count = $users->count();
+        $users->updateRole((string) $row['id'], AdminRole::AUDITOR);
+
+        // A token issued before revocation must never authorize a write by itself.
+        $client->request('POST', '/%61dmin/utenti/nuovo', $form->getPhpValues());
+        self::assertTrue($client->getResponse()->isRedirect('/admin/login'));
+        self::assertSame($count, $users->count());
+
+        $this->login($client, $username);
+        $client->request('POST', '/%61dmin%2futenti/nuovo', $form->getPhpValues());
+        self::assertSame(403, $client->getResponse()->getStatusCode());
+        self::assertSame($count, $users->count());
+        self::assertNull($users->findByUsername('unauthorized_admin'));
+    }
+
     private function ensureUser(string $username, AdminRole $role): void
     {
         $container = self::getContainer();

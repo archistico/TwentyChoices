@@ -1,91 +1,226 @@
 # TwentyChoices
 
-Prototipo gratuito e simulatore tecnico di un gioco a venti scelte binarie. Ogni round usa una sola strada segreta globale; il primo percorso corretto validato dal server chiude il round e avvia il reset.
+Venti scelte binarie, una sola strada segreta, un solo vincitore per round.
 
-> Tutti gli importi sono virtuali. Il progetto non integra pagamenti, depositi, prelievi o premi con valore reale.
+TwentyChoices è un prototipo gratuito e un simulatore tecnico, scritto in PHP 8.4 e Symfony 7.4 con database SQLite. Tutti i giocatori di un round cercano lo stesso percorso segreto, uno su 1.048.576. Il primo percorso corretto validato dal server chiude il round e ne apre subito un altro.
 
-## Stato del progetto
+> **Tutti gli importi sono virtuali.** Il progetto non integra pagamenti, depositi, prelievi o premi con valore reale.
 
-Milestone corrente: **M1.9.8 — Concurrency & Single-Winner Verification (implementata, in attesa di validazione)**.
+![Home con montepremio virtuale e commitment pubblico del round](docs/images/home.png)
 
-M1.9.1, M1.9.2, la linea correttiva fino a **M1.9.2.1.3**, **M1.9.3**, **M1.9.4**, **M1.9.4.1**, **M1.9.5**, **M1.9.6**, **M1.9.7** e **M1.9.7.1** sono state validate con verifica completa verde. La baseline ufficiale è **TwentyChoices M1.9.7.1 su PHP 8.4+**. M1.9.8 verifica con processi PHP realmente concorrenti che due scelte 20 corrette possano produrre un solo vincitore, un solo payout e un solo round successivo; include richieste stale e retry dell’intera transazione solo per contese DBAL esplicitamente retryable.
+## Indice
 
-Prima di avviare M2.1 è stata pianificata la fase **M1.9 — Verification & Hardening**, composta da 15 milestone bloccanti che verificano l’intero processo pezzo per pezzo. Il piano completo è in `docs/15-verification-hardening-plan.md`.
+- [Come funziona](#come-funziona)
+- [Screenshot](#screenshot)
+- [Avvio rapido](#avvio-rapido)
+- [Verifica del commitment](#verifica-del-commitment)
+- [Area amministrativa](#area-amministrativa)
+- [Simulazioni statistiche](#simulazioni-statistiche)
+- [Pagine ed endpoint](#pagine-ed-endpoint)
+- [Test e verifiche](#test-e-verifiche)
+- [Sicurezza](#sicurezza)
+- [Risoluzione dei problemi](#risoluzione-dei-problemi)
+- [Stato del progetto](#stato-del-progetto)
+- [Documentazione](#documentazione)
 
-Il sistema può ora:
+## Come funziona
 
-- gestire account amministrativi con password hashata e ruoli `SUPER_ADMIN`, `OPERATOR`, `AUDITOR`;
-- richiedere sia rete autorizzata sia sessione autenticata per ogni route `/admin`;
-- invalidare una sessione esistente dopo cambio password, ruolo o disattivazione;
-- impedire a livello SQLite la rimozione dell'ultimo `SUPER_ADMIN` attivo;
-- aprire round verificabili con strada segreta globale e commitment pubblico;
-- eseguire giocate da venti scelte con timer server-side e token monouso;
-- assegnare atomicamente la vittoria al primo percorso corretto validato;
-- congelare il montepremio, interrompere le altre giocate e creare crediti di ripartenza;
-- aprire automaticamente il round successivo da 10.000,00 € virtuali;
-- pubblicare percorso vincente e nonce dopo il settlement e verificare il commitment;
-- emettere ricevute immutabili `V-...` e consultare lo storico pubblico;
-- eseguire simulazioni statistiche isolate e riproducibili;
-- applicare rate limiting, request ID, security logging e hardening SQLite;
-- usare CSP `script-src 'self'; style-src 'self'` senza CSS/JS inline;
-- mostrare pagine errore 403/404/429/500 coerenti e non informative;
-- verificare integralmente la catena hash dell'audit;
-- coprire con test E2E login/ruoli e percorso vincente 1/20 → reset globale/credito.
+1. **Il round si apre** con un montepremio virtuale di 10.000,00 €, venti domande e un percorso segreto cifrato. Il suo commitment SHA-256 è pubblico fin dall'inizio.
+2. **Il giocatore risponde a venti scelte.** Fra la comparsa di una scelta e la risposta devono passare almeno 2 secondi, controllati dal server. Ogni partecipazione standard vale 1,00 € virtuale: 0,80 € al montepremio e 0,20 € all'organizzazione.
+3. **Alla ventesima scelta il server verifica il percorso.** Se è sbagliato, la giocata è persa e non viene indicato dove differiva.
+4. **Se è corretto, il round si chiude.** In un'unica transazione il server assegna il montepremio, interrompe le altre giocate, apre il round successivo e pubblica percorso e nonce. Se un passaggio fallisce, viene annullato tutto.
+5. **Chi è stato interrotto riceve un credito** per ripartire gratis nel nuovo round, senza una seconda quota virtuale.
 
-## Requisiti
+Ogni giocata conclusa ha una ricevuta immutabile `V-...`, consultabile pubblicamente.
+
+## Screenshot
+
+### La giocata
+
+| Una scelta | La porta finale |
+| --- | --- |
+| ![Scelta 7 di 20 fra Cioccolato e Vaniglia](docs/images/scelta.png) | ![Scelta 20 di 20 fra porta rossa e porta blu](docs/images/porta-finale.png) |
+
+| Vittoria | Round vinto da un altro giocatore |
+| --- | --- |
+| ![Esito vincente con montepremio virtuale e codice di verifica](docs/images/vittoria.png) | ![Giocata interrotta con credito di ripartenza gratuito](docs/images/credito.png) |
+
+<details>
+<summary>Versione mobile</summary>
+
+<img src="docs/images/mobile.png" alt="Una scelta su schermo mobile" width="320">
+
+</details>
+
+### La ricevuta verificabile
+
+![Ricevuta pubblica con percorso, nonce e verifica del commitment](docs/images/ricevuta.png)
+
+### L'amministrazione
+
+| Gestione dei round | Simulazione statistica |
+| --- | --- |
+| ![Round attivo e storico recente](docs/images/admin-round.png) | ![Risultati di una simulazione da 100.000 giocate](docs/images/simulazione.png) |
+
+## Avvio rapido
+
+### Requisiti
 
 - PHP 8.4 o superiore
 - Composer
-- Estensioni PHP: `ctype`, `iconv`, `pdo`, `pdo_sqlite`
-- almeno uno tra:
-  - Sodium con `sodium_crypto_secretbox`;
-  - OpenSSL con `AES-256-GCM`
+- Estensioni PHP `ctype`, `iconv`, `pdo` e `pdo_sqlite`
+- Sodium, oppure OpenSSL con `AES-256-GCM`
 
-Il progetto impone **PHP 8.4** come baseline ufficiale. `config.platform.php = 8.4.0` impedisce che un futuro `composer update` alzi accidentalmente il requisito minimo; bootstrap, lock, preflight e CI restano allineati e `composer check-platform-reqs` verifica la piattaforma reale installata.
+### 1. Installa
 
-## Installazione o aggiornamento Windows
+Windows:
 
 ```powershell
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
-php -S 127.0.0.1:8000 -t public
 ```
 
-## Installazione o aggiornamento Linux/macOS
+Linux/macOS:
 
 ```bash
 ./scripts/bootstrap.sh
+```
+
+Lo script installa le dipendenze, genera un `APP_SECRET` casuale in `.env.local`, applica le migrazioni ed esegue i test. Si può rilanciare anche per aggiornare un'installazione esistente.
+
+### 2. Crea il primo amministratore
+
+```bash
+php bin/console app:admin:create admin --role=SUPER_ADMIN
+```
+
+La password viene chiesta in modo nascosto. Non esistono credenziali predefinite.
+
+### 3. Avvia e apri un round
+
+```bash
 php -S 127.0.0.1:8000 -t public
 ```
 
-Verifica completa M1.9.8, rieseguibile anche su una working copy già inizializzata e dopo precedenti esecuzioni PHPUnit:
+1. Accedi da <http://127.0.0.1:8000/admin/login>.
+2. Vai in **Round** e scegli **Apri nuovo round**.
+3. Gioca da <http://127.0.0.1:8000>.
+
+Il primo round si apre a mano; i successivi partono da soli dopo ogni vittoria. Il server integrato di PHP è adatto solo allo sviluppo locale: per una demo esposta segui la [checklist di release](docs/14-release-checklist.md).
+
+## Verifica del commitment
+
+Il commitment permette a chiunque di controllare che il percorso vincente non sia cambiato durante il round. È lo SHA-256 di questo testo:
+
+```text
+twenty-choices-v1:<round-code>:<question-set-hash>:<20-bits>:<nonce-hex>
+```
+
+| Quando | Dati pubblici |
+| --- | --- |
+| Round attivo | Codice, hash delle domande, commitment, data di apertura, montepremio |
+| Round chiuso | Anche percorso vincente e nonce, non più modificabili |
+
+A round chiuso basta ricalcolare l'hash e confrontarlo con quello pubblicato all'apertura. Le pagine del round e della ricevuta eseguono lo stesso controllo.
+
+## Area amministrativa
+
+Per entrare servono sia un indirizzo IP autorizzato sia un account attivo.
+
+| Funzione | `SUPER_ADMIN` | `OPERATOR` | `AUDITOR` |
+| --- | :---: | :---: | :---: |
+| Dashboard e consultazione simulazioni | ✓ | ✓ | ✓ |
+| Catalogo delle scelte e apertura round | ✓ | ✓ | – |
+| Esecuzione di simulazioni | ✓ | ✓ | – |
+| Diagnostica e integrità dell'audit | ✓ | – | ✓ |
+| Gestione degli account | ✓ | – | – |
+
+Per default sono ammessi solo gli indirizzi locali. Per cambiarli, imposta in `.env.local`:
+
+```dotenv
+ADMIN_ALLOWED_IPS=127.0.0.1,::1
+```
+
+## Simulazioni statistiche
+
+Le simulazioni generano percorsi sintetici e sono isolate dal gioco: non leggono la strada segreta e non modificano round, montepremio o contabilità. Lo stesso seed con gli stessi parametri produce lo stesso campione.
+
+Da `/admin/simulazioni` si possono eseguire fino a 250.000 giocate per volta, con esportazione CSV. I profili sono `UNIFORM`, `FIXED_A_BIAS` e `ALTERNATING_BIAS`; quelli con bias sono modelli sintetici, non dati sul comportamento umano.
+
+Da terminale si arriva a 1.000.000 di giocate; il profilo si sceglie con `--model`:
+
+```bash
+php bin/console app:simulation:run --plays=1000000 --model=UNIFORM --seed=20260718
+```
+
+Dettagli in [Simulazioni e statistiche](docs/10-simulation-statistics.md).
+
+## Pagine ed endpoint
+
+### Pubblici
+
+| Percorso | Descrizione |
+| --- | --- |
+| `/` | Home |
+| `POST /gioca/inizia` | Avvia o riprende la giocata |
+| `/gioca/{codice}` | Scelta corrente o esito, legati alla sessione anonima |
+| `POST /gioca/{codice}/scelta` | Invia una scelta |
+| `/round/{codice}` | Commitment e dati di verifica del round |
+| `/storico` | Storico dei round verificabili |
+| `/verifica/{codice}` | Ricevuta di una giocata |
+| `/health` | Stato dell'applicazione, in JSON |
+| `/ready` | Accesso al database, in JSON |
+
+### Amministrativi
+
+| Percorso | Descrizione |
+| --- | --- |
+| `/admin/login` | Accesso |
+| `/admin` | Dashboard |
+| `/admin/round` | Apertura e storico dei round |
+| `/admin/scelte` | Catalogo delle coppie |
+| `/admin/scelte/nuova` | Nuova coppia |
+| `/admin/simulazioni` | Esecuzione e storico delle simulazioni |
+| `/admin/simulazioni/{codice}` | Dettaglio di una simulazione |
+| `/admin/simulazioni/{codice}/csv` | Esportazione CSV |
+| `/admin/diagnostica` | Controlli su SQLite, spazio e audit |
+| `/admin/utenti` | Gestione degli account |
+
+## Test e verifiche
+
+| Comando | Cosa controlla |
+| --- | --- |
+| `php tools/domain-tests.php` | Regole di dominio, senza Composer |
+| `php bin/phpunit` | Suite completa; ricrea da sola `var/test.db` |
+| `php bin/console app:system:check` | Stato operativo dell'installazione |
+
+La verifica completa di M1.9.8 riesegue tutti i gate precedenti e aggiunge gare fra processi PHP concorrenti, per dimostrare che il vincitore resta uno solo:
 
 ```powershell
 powershell.exe -ExecutionPolicy Bypass -File .\scripts\verify-m1.9.8.ps1
 ```
 
-oppure:
-
 ```bash
 ./scripts/verify-m1.9.8.sh
 ```
 
-La verifica M1.9.8 riesegue integralmente la baseline validata M1.9.7.1 e tutti i gate precedenti. Aggiunge tre race multiprocesso reali sullo stesso SQLite/WAL: due play a 19/20 inviano quasi simultaneamente la scelta 20 corretta, ma il database deve lasciare un solo winner, un solo payout e un solo nuovo round. Una challenge aperta prima della vittoria viene poi riutilizzata come richiesta stale e deve risultare priva di effetti. Il gate usa una snapshot del database di test e la ripristina integralmente al termine. Il package audit rigoroso resta un controllo separato del tree pulito usato durante il confezionamento della release. `bin/.phpunit/`, scaricata automaticamente dal Symfony PHPUnit Bridge, è trattata come tooling runtime e non come sorgente della release. Restano disponibili anche gli script dei gate precedenti.
+La verifica controlla anche gli hash di `release-manifest.json`: se modifichi un file sorgente, il manifest va aggiornato.
 
-Il bootstrap genera automaticamente un `APP_SECRET` casuale in `.env.local` se non è già presente. Il file è escluso da Git e non viene distribuito nello ZIP. L’area amministrativa è limitata per default a `127.0.0.1` e `::1` tramite `ADMIN_ALLOWED_IPS`.
+## Sicurezza
 
-Dopo la prima migrazione crea il primo amministratore:
+- Timer lato server e token monouso per ogni scelta.
+- Percorso e nonce cifrati con autenticazione e legati al singolo round.
+- Password amministrative con hash e sessioni revocate dopo un cambio di password, ruolo o stato.
+- Rate limiting, request ID e log di sicurezza.
+- Content Security Policy senza script o stili inline.
+- Audit con catena di hash, verificabile dalla diagnostica.
 
-```powershell
-php bin/console app:admin:create admin --role=SUPER_ADMIN
-```
+Dettagli in [Sicurezza e robustezza](docs/11-security-robustness.md) e nel [runbook operativo](docs/12-operations-runbook.md).
 
-Se `--password` non è specificata, viene richiesta in modo nascosto. Non esistono credenziali predefinite nello ZIP.
+## Risoluzione dei problemi
 
-## Errore `could not find driver`
+### `could not find driver`
 
-Doctrine usa esplicitamente il driver `pdo_sqlite`: `var/data.db` per lo sviluppo e `var/test.db` per i test. La connessione non dipende da `DATABASE_URL`.
-
-Per controllare manualmente su Windows:
+Manca il driver SQLite di PHP. Su Windows controlla quale PHP e quale `php.ini` sono in uso:
 
 ```powershell
 where.exe php
@@ -93,7 +228,7 @@ php --ini
 php -r "print_r(PDO::getAvailableDrivers());"
 ```
 
-Nel file indicato come `Loaded Configuration File` devono essere abilitate almeno:
+Nel file indicato come `Loaded Configuration File` devono essere attive queste righe:
 
 ```ini
 extension_dir = "ext"
@@ -101,158 +236,48 @@ extension=pdo_sqlite
 extension=sqlite3
 ```
 
-## Verifica rapida senza Composer
+I database sono `var/data.db` per lo sviluppo e `var/test.db` per i test. La connessione non dipende da `DATABASE_URL`.
 
-```bash
-php tools/domain-tests.php
-```
+## Stato del progetto
 
-## Endpoint
+| | |
+| --- | --- |
+| Ultima baseline validata | **M1.9.8**, concorrenza e vincitore unico, su PHP 8.4+ |
+| Prossima milestone | **M1.9.9**, reset e crediti di ripartenza |
+| Fase in corso | **M1.9**, verifica e hardening |
+| Fase successiva | **M2.1**, esperienza di gioco e contenuti, solo dopo il completamento di M1.9 |
 
-- `/` — home del simulatore
-- `/health` — liveness JSON minimale dell'applicazione
-- `/ready` — readiness JSON con controllo accesso allo schema SQLite
-- `/round/{codice}` — commitment e materiale di verifica del round
-- `/storico` — storico pubblico dei round verificabili
-- `/verifica/{codice}` — ricevuta verificabile della singola giocata
-- `POST /gioca/inizia` — avvio o ripresa della giocata corrente
-- `/gioca/{codice}` — step corrente, protetto dalla sessione anonima
-- `POST /gioca/{codice}/scelta` — invio server-side della scelta
-- `/admin/login` — autenticazione amministrativa
-- `/admin` — dashboard amministrativa autorizzata per ruolo
-- `/admin/utenti` — gestione account amministrativi (`SUPER_ADMIN`)
-- `/admin/round` — apertura e storico dei round (`SUPER_ADMIN`, `OPERATOR`)
-- `/admin/simulazioni` — dashboard e storico; esecuzione nuova simulazione consentita a `SUPER_ADMIN`/`OPERATOR`
-- `/admin/simulazioni/{codice}` — dettaglio di una simulazione
-- `/admin/simulazioni/{codice}/csv` — esportazione CSV aggregata
-- `/admin/diagnostica` — controlli SQLite, spazio operativo e integrità audit (`SUPER_ADMIN`, `AUDITOR`)
-- `/admin/scelte` — catalogo amministrativo delle coppie (`SUPER_ADMIN`, `OPERATOR`)
-- `/admin/scelte/nuova` — creazione di una coppia regolare
-
-## Apertura del round
-
-L'operazione è atomica. Nella stessa transazione vengono creati:
-
-1. record `game_round` in stato `PREPARING`;
-2. 20 snapshot delle domande;
-3. movimento `BANK_SEED` da 1.000.000 centesimi virtuali;
-4. passaggio del round a `ACTIVE`.
-
-Se uno dei passaggi fallisce, l'intera apertura viene annullata.
-
-Il percorso e il nonce sono cifrati con autenticazione. Il ciphertext è legato all'identificativo interno e al tipo di segreto, quindi non può essere spostato su un altro round o scambiato tra percorso e nonce.
-
-## Verifica del commitment
-
-Il commitment usa il payload canonico:
-
-```text
-twenty-choices-v1:<round-code>:<question-set-hash>:<20-bits>:<nonce-hex>
-```
-
-Durante il round vengono pubblicati soltanto:
-
-- codice del round;
-- hash del set di domande;
-- commitment SHA-256;
-- data di apertura;
-- montepremio virtuale.
-
-Percorso e nonce restano cifrati durante il round. Nel passaggio atomico a `SETTLED` vengono pubblicati in colonne dedicate e rese immutabili; chiunque può quindi ricalcolare il commitment.
-
-
-## Flusso della giocata
-
-Una partecipazione standard registra virtualmente 1,00 € come 0,80 € al montepremio e 0,20 € all'organizzazione. Ogni scelta usa un token monouso e un timer server-side immutabile.
-
-Alla ventesima scelta la stessa transazione:
-
-1. registra la risposta finale;
-2. ricostruisce il percorso completo;
-3. decifra e verifica il percorso segreto contro il commitment;
-4. marca la giocata come `COMPLETED_LOST`, oppure tenta atomicamente `ACTIVE → WON`;
-5. se vince, congela il jackpot, registra il payout virtuale, interrompe le altre giocate e crea i crediti;
-6. apre il round successivo da 10.000,00 €;
-7. pubblica percorso vincente e nonce e chiude il vecchio round come `SETTLED`;
-8. emette le ricevute verificabili delle giocate terminali nella stessa unità di lavoro;
-9. esegue il commit di tutto il blocco.
-
-Se qualunque passaggio fallisce, l'intera chiusura viene annullata.
-
-Una giocata interrotta passa a `CREDITED`. Alla successiva partecipazione il credito viene consumato automaticamente come `RESTART_CREDIT`: il nuovo round non riceve un secondo contributo da 0,80 € e l'organizzazione non riceve un secondo 0,20 €.
-
-## Test
-
-`php bin/phpunit` ricrea autonomamente `var/test.db` e applica tutte le migrazioni prima della suite. Il bootstrap esegue quindi:
-
-```bash
-php tools/domain-tests.php
-php bin/phpunit
-```
-
-La suite corrente contiene **120 metodi PHPUnit**, pari a **125 casi effettivi** considerando i data provider di `WinningPathTest` e `RoundCommitmentTest`. Il runner indipendente contiene **20 verifiche**. I comandi di verifica dedicati fino a `app:verification:concurrency-single-winner --env=test` aggiungono scenari transazionali di gate interamente rollbackati.
+Vedi la [roadmap](docs/03-roadmap.md) e il [piano di verifica](docs/15-verification-hardening-plan.md).
 
 ## Documentazione
 
-- `docs/01-domain-specification.md`
-- `docs/02-architecture.md`
-- `docs/03-roadmap.md`
-- `docs/04-validation.md`
-- `docs/05-choice-catalog.md`
-- `docs/06-round-opening.md`
-- `docs/07-play-flow.md`
-- `docs/08-round-settlement.md`
-- `docs/09-public-verification.md`
-- `docs/10-simulation-statistics.md`
-- `docs/11-security-robustness.md`
-- `docs/12-operations-runbook.md`
-- `docs/13-admin-auth-e2e.md`
-- `docs/14-release-checklist.md`
-- `docs/15-verification-hardening-plan.md`
-- `docs/16-m1.9.1-environment-database-verification.md`
-- `docs/17-m1.9.2-catalog-round-verification.md`
-- `docs/18-m1.9.2.1-runtime-timing-hardening.md`
-- `docs/19-m1.9.2.1.1-verification-workflow-hotfix.md`
-- `docs/20-m1.9.2.1.2-phpunit-bridge-runtime-hotfix.md`
-- `docs/21-m1.9.2.1.3-snapshot-reference-detachment-hotfix.md`
-- `docs/22-m1.9.3-cryptographic-commitment-verification.md`
-- `docs/23-m1.9.4-play-start-accounting-verification.md`
-- `docs/24-m1.9.4.1-accounting-schema-enforcement-hotfix.md`
-- `docs/25-m1.9.5-step-timer-anti-replay-verification.md`
-- `docs/26-m1.9.6-full-losing-journey-verification.md`
-- `docs/27-m1.9.7-winning-settlement-verification.md`
+**Progetto:** [specifica di dominio](docs/01-domain-specification.md) · [architettura](docs/02-architecture.md) · [roadmap](docs/03-roadmap.md) · [validazione](docs/04-validation.md)
 
+**Gioco:** [catalogo delle scelte](docs/05-choice-catalog.md) · [apertura del round](docs/06-round-opening.md) · [flusso della giocata](docs/07-play-flow.md) · [chiusura del round](docs/08-round-settlement.md) · [verifica pubblica](docs/09-public-verification.md) · [simulazioni](docs/10-simulation-statistics.md)
 
-## Simulazioni statistiche
+**Operatività:** [sicurezza](docs/11-security-robustness.md) · [runbook](docs/12-operations-runbook.md) · [autenticazione admin ed E2E](docs/13-admin-auth-e2e.md) · [checklist di release](docs/14-release-checklist.md)
 
-Le simulazioni M1.6 sono completamente isolate da round e giocate reali. Non leggono la strada segreta, non creano movimenti contabili e non modificano il jackpot.
+<details>
+<summary>Documenti delle milestone M1.9</summary>
 
-Dal browser si possono eseguire fino a 250.000 giocate per run. Per elaborazioni più grandi:
+- [Piano di verifica e hardening](docs/15-verification-hardening-plan.md)
+- [M1.9.1 — Ambiente e database](docs/16-m1.9.1-environment-database-verification.md)
+- [M1.9.2 — Catalogo e round](docs/17-m1.9.2-catalog-round-verification.md)
+- [M1.9.2.1 — Runtime e timing](docs/18-m1.9.2.1-runtime-timing-hardening.md)
+- [M1.9.2.1.1 — Hotfix del workflow di verifica](docs/19-m1.9.2.1.1-verification-workflow-hotfix.md)
+- [M1.9.2.1.2 — Hotfix del runtime PHPUnit Bridge](docs/20-m1.9.2.1.2-phpunit-bridge-runtime-hotfix.md)
+- [M1.9.2.1.3 — Hotfix dei riferimenti negli snapshot](docs/21-m1.9.2.1.3-snapshot-reference-detachment-hotfix.md)
+- [M1.9.3 — Commitment crittografico](docs/22-m1.9.3-cryptographic-commitment-verification.md)
+- [M1.9.4 — Avvio giocata e contabilità](docs/23-m1.9.4-play-start-accounting-verification.md)
+- [M1.9.4.1 — Hotfix dello schema contabile](docs/24-m1.9.4.1-accounting-schema-enforcement-hotfix.md)
+- [M1.9.5 — Timer e anti-replay](docs/25-m1.9.5-step-timer-anti-replay-verification.md)
+- [M1.9.6 — Percorso perdente completo](docs/26-m1.9.6-full-losing-journey-verification.md)
+- [M1.9.7 — Vittoria e settlement](docs/27-m1.9.7-winning-settlement-verification.md)
+- [M1.9.7.1 — Hotfix della baseline di audit](docs/28-m1.9.7.1-late-fault-audit-baseline-hotfix.md)
+- [M1.9.8 — Concorrenza e vincitore unico](docs/29-m1.9.8-concurrency-single-winner-verification.md)
 
-```bash
-php bin/console app:simulation:run --plays=1000000 --profile=UNIFORM --seed=20260718
-```
+</details>
 
-Profili disponibili: `UNIFORM`, `FIXED_A_BIAS`, `ALTERNATING_BIAS`. I profili con bias sono modelli sintetici, non dati empirici sul comportamento umano.
+## Licenza
 
-Dettagli: `docs/10-simulation-statistics.md`.
-
-## Sicurezza e diagnostica
-
-M1.8 mantiene il rate limiting SQLite-backed, request ID, security logging e allowlist IP di M1.7, aggiungendo autenticazione amministrativa individuale e autorizzazioni per ruolo. La CSP non consente più inline script **né inline style**: JavaScript e CSS sono serviti da `public/play.js` e `public/app.css`.
-
-La sessione amministrativa usa il cookie `TWENTYCHOICESSESSID` con `HttpOnly`, `SameSite=Lax` e `Secure=auto`. Password, ruolo e stato account sono protetti da una `auth_version` monotona che invalida sessioni obsolete.
-
-Controllo operativo:
-
-```bash
-php bin/console app:system:check
-```
-
-Configurazione admin predefinita:
-
-```dotenv
-ADMIN_ALLOWED_IPS=127.0.0.1,::1
-```
-
-Dettagli: `docs/11-security-robustness.md` e `docs/12-operations-runbook.md`.
+Software proprietario: vedi il campo `license` in `composer.json`.

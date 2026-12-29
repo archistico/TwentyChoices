@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Tests\EndToEnd;
 
 use App\Game\Application\OpenRound;
+use App\Player\Application\PlayerSessionRegistry;
+use App\Player\Http\PlayerCookieFactory;
 use App\Shared\Time\SystemClock;
 use App\Tests\Support\FrozenClock;
 use App\Tests\Support\TransactionalWebTestCase;
 use DateTimeImmutable;
+use Symfony\Component\BrowserKit\Cookie;
 
 final class StepTimerAntiReplayE2ETest extends TransactionalWebTestCase
 {
@@ -126,6 +129,59 @@ final class StepTimerAntiReplayE2ETest extends TransactionalWebTestCase
         self::assertSame(2, $this->currentStep($playId));
         self::assertSame('01', (string) $connection->fetchOne('SELECT chosen_path_bits FROM play WHERE id = :id', ['id' => $playId]));
         self::assertSame(2, (int) $connection->fetchOne('SELECT COUNT(*) FROM play_step WHERE play_id = :id AND answered_at IS NOT NULL', ['id' => $playId]));
+    }
+
+    public function testAnotherPlayerCannotUseAnOwnersUrlCsrfOrChallengeToChangeTheResult(): void
+    {
+        $client = $this->createTransactionalClient();
+        $connection = $this->testConnection();
+        $clock = new FrozenClock(new DateTimeImmutable('2035-01-01 12:00:00 UTC'));
+        self::getContainer()->set(SystemClock::class, $clock);
+        self::getContainer()->get(OpenRound::class)->open();
+
+        $home = $client->request('GET', '/');
+        $ownerCookie = $client->getCookieJar()->get(PlayerCookieFactory::NAME);
+        self::assertNotNull($ownerCookie);
+        $client->submit($home->selectButton('Inizia una giocata gratuita')->form());
+        $playUrl = (string) $client->getResponse()->headers->get('Location');
+        $playCode = basename((string) parse_url($playUrl, PHP_URL_PATH));
+        $screen = $client->request('GET', $playUrl);
+        $form = $this->choiceForm($screen);
+        $action = (string) $form->attr('action');
+        $payload = $this->choicePayload(
+            (string) $form->filter('input[name="_token"]')->attr('value'),
+            (string) $form->filter('input[name="challengeToken"]')->attr('value'),
+            (string) $form->filter('input[name="requestId"]')->attr('value'),
+            'A',
+            2_000,
+        );
+        $playId = (string) $connection->fetchOne('SELECT id FROM play WHERE public_code = :code', ['code' => $playCode]);
+        $clock->advance('+2 seconds');
+
+        // Even the owner's player cookie and challenge do not replace a valid CSRF token.
+        $missingCsrf = $payload;
+        unset($missingCsrf['_token']);
+        $client->request('POST', $action, $missingCsrf);
+        self::assertSame(403, $client->getResponse()->getStatusCode());
+        self::assertSame(0, $this->currentStep($playId));
+
+        $other = self::getContainer()->get(PlayerSessionRegistry::class)->resolve(null);
+        $client->getCookieJar()->set(new Cookie(PlayerCookieFactory::NAME, $other->rawToken, null, '/', $ownerCookie->getDomain()));
+        $client->request('GET', $playUrl);
+        self::assertSame(404, $client->getResponse()->getStatusCode());
+
+        // Retain the owner's PHP/CSRF session deliberately: ownership must still be checked.
+        $client->request('POST', $action, $payload);
+        self::assertTrue($client->getResponse()->isRedirect());
+        self::assertSame(0, $this->currentStep($playId));
+        self::assertSame('', $connection->fetchOne('SELECT chosen_path_bits FROM play WHERE id = :id', ['id' => $playId]));
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM play_step WHERE play_id = :id AND answered_at IS NOT NULL', ['id' => $playId]));
+        self::assertSame(0, (int) $connection->fetchOne("SELECT COUNT(*) FROM ledger_entry WHERE entry_type = 'JACKPOT_PAYOUT'"));
+
+        $client->getCookieJar()->set($ownerCookie);
+        $client->request('POST', $action, $payload);
+        self::assertTrue($client->getResponse()->isRedirect());
+        self::assertSame(1, $this->currentStep($playId));
     }
 
     /** @return array<string, scalar> */

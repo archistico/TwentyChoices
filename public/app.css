@@ -133,7 +133,8 @@ input[readonly] { color: var(--muted); background: #242a35; }
 .actions-cell { white-space: nowrap; }
 .sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
 .error-page { text-align: left; }
-.progress-native { width: 100%; height: 12px; accent-color: #8dd5ff; }
+.code-title { font-size: clamp(1.6rem, 4vw, 2.7rem); line-height: 1.1; overflow-wrap: anywhere; }
+.progress-native { display: block; width: 100%; height: 8px; accent-color: #8dd5ff; }
 .stat-progress { width: 100%; min-width: 260px; height: 12px; accent-color: #4aa3d3; }
 .topbar-inner { flex-wrap: wrap; }
 @media (max-width: 760px) {

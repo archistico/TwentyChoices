@@ -20,6 +20,7 @@ use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Uid\Uuid;
 use Twig\Environment;
 
@@ -56,7 +57,7 @@ final readonly class SecurityRequestSubscriber implements EventSubscriberInterfa
         $requestId = (string) Uuid::v7();
         $request->attributes->set('_twenty_request_id', $requestId);
 
-        if (str_starts_with($request->getPathInfo(), '/admin')) {
+        if ($this->isAdminRequest($request)) {
             if (!$this->adminAccessAllowed($request)) {
                 $fingerprint = $this->rateLimiter->fingerprint($request->getClientIp() ?? 'unknown');
                 $this->securityLog->log('ADMIN_ACCESS_DENIED', [
@@ -149,7 +150,10 @@ final readonly class SecurityRequestSubscriber implements EventSubscriberInterfa
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
         );
 
-        if (str_starts_with($request->getPathInfo(), '/gioca') || str_starts_with($request->getPathInfo(), '/admin')) {
+        if ($this->isAdminRequest($request)
+            || str_starts_with($request->attributes->getString('_route'), 'app_play_')
+            || str_starts_with(rawurldecode($request->getPathInfo()), '/gioca')
+        ) {
             $response->headers->set('Cache-Control', 'no-store, private, max-age=0');
             $response->headers->set('Pragma', 'no-cache');
         }
@@ -167,7 +171,11 @@ final readonly class SecurityRequestSubscriber implements EventSubscriberInterfa
 
         $request = $event->getRequest();
         $throwable = $event->getThrowable();
-        $statusCode = $throwable instanceof HttpExceptionInterface ? $throwable->getStatusCode() : 500;
+        $statusCode = match (true) {
+            $throwable instanceof HttpExceptionInterface => $throwable->getStatusCode(),
+            $throwable instanceof AccessDeniedException => 403,
+            default => 500,
+        };
         if ($statusCode >= 500 || in_array($statusCode, [403, 404, 429], true)) {
             $this->securityLog->log('HTTP_EXCEPTION', [
                 'requestId' => $request->attributes->getString('_twenty_request_id'),
@@ -205,6 +213,14 @@ final readonly class SecurityRequestSubscriber implements EventSubscriberInterfa
         return IpUtils::checkIp($ip, $allowed);
     }
 
+    private function isAdminRequest(Request $request): bool
+    {
+        // Routing decodes the URL before matching it. Protect the matched route as
+        // well as the decoded path so encoding cannot bypass authentication or roles.
+        return str_starts_with($request->attributes->getString('_route'), 'admin_')
+            || str_starts_with(rawurldecode($request->getPathInfo()), '/admin');
+    }
+
     private function errorResponse(int $status, string $title, string $message): Response
     {
         return new Response($this->twig->render('error/status.html.twig', [
@@ -222,6 +238,9 @@ final readonly class SecurityRequestSubscriber implements EventSubscriberInterfa
         $cookie = (string) $request->cookies->get(PlayerCookieFactory::NAME, 'anonymous');
 
         return match ($route) {
+            'app_home' => [
+                ['scope' => 'home_ip', 'subject' => 'ip:'.$ip, 'limit' => 60, 'window' => 60],
+            ],
             'app_play_start' => [
                 ['scope' => 'play_start_ip', 'subject' => 'ip:'.$ip, 'limit' => 20, 'window' => 60],
             ],

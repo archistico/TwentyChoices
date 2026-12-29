@@ -1,6 +1,6 @@
 # M1.9 — Verification & Hardening Plan
 
-> Stato corrente: **milestone validate fino a M1.9.7.1; M1.9.8 Concurrency & Single-Winner Verification implementata e in attesa di validazione**. Evidenze più recenti: `docs/27-m1.9.7-winning-settlement-verification.md`, `docs/28-m1.9.7.1-late-fault-audit-baseline-hotfix.md` e `docs/29-m1.9.8-concurrency-single-winner-verification.md`.
+> Stato corrente: **milestone validate fino a M1.9.8 Concurrency & Single-Winner Verification**. Evidenze più recenti: `docs/27-m1.9.7-winning-settlement-verification.md`, `docs/28-m1.9.7.1-late-fault-audit-baseline-hotfix.md` e `docs/29-m1.9.8-concurrency-single-winner-verification.md`.
 
 ## Obiettivo
 
